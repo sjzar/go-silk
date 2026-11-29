@@ -6,11 +6,31 @@ Key Features:
 
 - Direct integration of SKP Silk with Go.
 - No reliance on external dynamic libraries.
-- Support for decoding Silk audio files.
+- Support for encoding and decoding Silk audio files.
 - Built-in compatibility for decoding **WeChat voice messages**.
 - Ideal for developers seeking a lightweight and efficient approach to handling Silk audio formats in Go applications.
 
-Example:
+## Encode and decode
+
+`Encode` accepts 16-bit little-endian mono PCM and returns a SILK V3 stream.
+`Decode` validates the complete stream and returns 16-bit little-endian mono PCM.
+Use `DefaultEncodeConfig` for WeChat-compatible output, or set `Tencent: false`
+for a standard SILK header and end marker.
+
+```go
+config := silk.DefaultEncodeConfig()
+encoded, err := silk.Encode(pcmLE, config)
+if err != nil {
+	return err
+}
+
+decoded, err := silk.Decode(encoded, config.SampleRate)
+if err != nil {
+	return err
+}
+```
+
+## Decode to a writer
 
 ```Go
 package main
@@ -23,7 +43,7 @@ import (
 	"os"
 
 	"github.com/git-jiadong/go-lame"
-	"github.com/git-jiadong/go-silk"
+	"github.com/sjzar/go-silk"
 )
 
 func main() {
