@@ -1,5 +1,8 @@
 #include <stdlib.h>
+#include <string.h>
 #include "SKP_Silk_SDK_API.h"
+#include "SKP_Silk_define.h"
+#include "skp_silk_sdk.h"
 
 #define MAX_INPUT_FRAMES 5
 
@@ -42,23 +45,23 @@ int silk_decoder_process_ex(struct silk_handle *opaque, unsigned char *frame, in
                             int lost_flag, unsigned char *output_payload, int output_len,
                             int *output_bytes) {
     silk_handle_t *handle = (silk_handle_t *)opaque;
-    SKP_int16 *out_ptr;
+    SKP_int16 decoded_frame[MAX_API_FS_KHZ * FRAME_LENGTH_MS];
     int total_samples = 0;
     int frame_count = 0;
     if (output_bytes != NULL) *output_bytes = 0;
     if (handle == NULL || output_payload == NULL || output_bytes == NULL || frame_size < 0 ||
         (!lost_flag && frame_size > 0 && frame == NULL) || output_len < 0) return -1;
-    out_ptr = (SKP_int16 *)output_payload;
     do {
         SKP_int16 samples = 0;
         SKP_int status;
         if (++frame_count > MAX_INPUT_FRAMES) return -2;
         status = SKP_Silk_SDK_Decode(handle->dec_state, &handle->dec_ctrl, lost_flag,
                                      lost_flag ? NULL : frame, frame_size,
-                                     out_ptr, &samples);
+                                     decoded_frame, &samples);
         if (status != 0) return status;
-        if (samples < 0 || total_samples + samples > output_len / 2) return -3;
-        out_ptr += samples;
+        if (samples < 0 || samples > MAX_API_FS_KHZ * FRAME_LENGTH_MS ||
+            samples > output_len / 2 - total_samples) return -3;
+        memcpy(output_payload + total_samples * 2, decoded_frame, samples * sizeof(*decoded_frame));
         total_samples += samples;
         lost_flag = 0;
     } while (handle->dec_ctrl.moreInternalDecoderFrames);
@@ -86,12 +89,18 @@ typedef struct silk_encoder_handle {
     SKP_uint8 *enc_state;
 } silk_encoder_handle_t;
 
+int silk_encoder_set_packet_duration(struct silk_encoder_handle *opaque, int packet_ms) {
+    silk_encoder_handle_t *handle = (silk_encoder_handle_t *)opaque;
+    if (handle == NULL || packet_ms < 20 || packet_ms > 100 || packet_ms % 20 != 0) return -1;
+    handle->enc_ctrl.packetSize = handle->enc_ctrl.API_sampleRate * packet_ms / 1000;
+    return 0;
+}
+
 struct silk_encoder_handle *silk_encoder_init(int sample_rate, int bit_rate, int complexity, int packet_ms) {
     silk_encoder_handle_t *handle;
     SKP_int32 enc_size = 0;
     if ((sample_rate != 8000 && sample_rate != 12000 && sample_rate != 16000 && sample_rate != 24000) ||
-        bit_rate <= 0 || complexity < 0 || complexity > 2 ||
-        (packet_ms != 20 && packet_ms != 40 && packet_ms != 60 && packet_ms != 80 && packet_ms != 100)) return NULL;
+        bit_rate <= 0 || complexity < 0 || complexity > 2) return NULL;
     handle = calloc(1, sizeof(*handle));
     if (handle == NULL) return NULL;
     if (SKP_Silk_SDK_Get_Encoder_Size(&enc_size) != 0 || enc_size <= 0) {
@@ -110,7 +119,10 @@ struct silk_encoder_handle *silk_encoder_init(int sample_rate, int bit_rate, int
     }
     handle->enc_ctrl.API_sampleRate = sample_rate;
     handle->enc_ctrl.maxInternalSampleRate = sample_rate;
-    handle->enc_ctrl.packetSize = sample_rate * packet_ms / 1000;
+    if (silk_encoder_set_packet_duration(handle, packet_ms) != 0) {
+        silk_encoder_deinit(handle);
+        return NULL;
+    }
     handle->enc_ctrl.bitRate = bit_rate;
     handle->enc_ctrl.packetLossPercentage = 0;
     handle->enc_ctrl.complexity = complexity;

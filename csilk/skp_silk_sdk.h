@@ -12,6 +12,7 @@ int silk_decoder_set_sample_rate(struct silk_handle *h, int rate);
 struct silk_encoder_handle;
 struct silk_encoder_handle *silk_encoder_init(int sample_rate, int bit_rate, int complexity, int packet_ms);
 void silk_encoder_deinit(struct silk_encoder_handle *h);
+int silk_encoder_set_packet_duration(struct silk_encoder_handle *h, int packet_ms);
 int silk_encoder_process(struct silk_encoder_handle *h, short *pcm, int samples, unsigned char *output, int output_capacity, int *output_bytes);
 
 #endif /* __SKP_SILK_SDK_H */

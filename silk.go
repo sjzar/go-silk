@@ -27,6 +27,7 @@ var (
 	errInvalidHeader     = errors.New("silk: invalid or truncated stream header")
 	errTruncatedPacket   = errors.New("silk: truncated packet")
 	errNoPackets         = errors.New("silk: stream contains no packets")
+	errDecoderClosed     = errors.New("silk: decoder is closed")
 )
 
 type Handle *C.struct_silk_handle
@@ -68,7 +69,11 @@ func (d *Decoder) DecodeBytes(buf []byte) ([]byte, error) {
 		return nil, d.err
 	}
 	if d.closed {
-		return nil, errors.New("silk: decoder is closed")
+		d.err = errDecoderClosed
+		return nil, d.err
+	}
+	if d.ended {
+		return nil, nil
 	}
 	if len(buf) != 0 {
 		d.remainder = append(d.remainder, buf...)
@@ -110,12 +115,6 @@ func (d *Decoder) processAvailable(final bool) ([]byte, error) {
 		}
 	}
 	for {
-		if d.ended {
-			if len(d.remainder) != 0 {
-				return nil, errors.New("silk: data follows end marker")
-			}
-			break
-		}
 		if len(d.remainder) < 2 {
 			if final && len(d.remainder) != 0 {
 				return nil, errTruncatedPacket
@@ -124,9 +123,9 @@ func (d *Decoder) processAvailable(final bool) ([]byte, error) {
 		}
 		length := int(int16(binary.LittleEndian.Uint16(d.remainder[:2])))
 		if length < 0 {
-			d.remainder = d.remainder[2:]
+			d.remainder = nil
 			d.ended = true
-			continue
+			break
 		}
 		if length > MAX_BYTES_PER_FRAME {
 			return nil, fmt.Errorf("silk: packet length %d exceeds %d", length, MAX_BYTES_PER_FRAME)
@@ -182,7 +181,7 @@ func (d *Decoder) Close() {
 }
 
 func (d *Decoder) Flush() []byte {
-	if d == nil || d.closed {
+	if d == nil || d.closed || d.err != nil {
 		return []byte{}
 	}
 	decoded, err := d.processAvailable(true)
@@ -300,7 +299,19 @@ func Encode(pcmLE []byte, config EncodeConfig) ([]byte, error) {
 	}
 	output = append(output, []byte("#!SILK_V3")...)
 	packetBuffer := make([]byte, MAX_BYTES_PER_FRAME)
+	packetSamples := frameSamples * (config.PacketDurationMs / FRAME_LENGTH_MS)
+	packetEnd := 0
 	for offset := 0; offset < len(samples); offset += frameSamples {
+		if offset == packetEnd {
+			packetEnd = min(offset+packetSamples, len(samples))
+			if packetEnd-offset < packetSamples {
+				tailDurationMs := (packetEnd - offset) / frameSamples * FRAME_LENGTH_MS
+				status := C.silk_encoder_set_packet_duration(encoder, C.int(tailDurationMs))
+				if status != 0 {
+					return nil, fmt.Errorf("silk: setting final packet duration returned status %d", int(status))
+				}
+			}
+		}
 		var packetBytes C.int
 		pcmPointer := (*C.short)(unsafe.Pointer(&samples[offset]))
 		status := C.silk_encoder_process(encoder, pcmPointer, C.int(frameSamples),
@@ -308,7 +319,7 @@ func Encode(pcmLE []byte, config EncodeConfig) ([]byte, error) {
 		if status != 0 {
 			return nil, fmt.Errorf("silk: encoder returned status %d", int(status))
 		}
-		if packetBytes == 0 {
+		if packetBytes == 0 && offset+frameSamples < packetEnd {
 			continue
 		}
 		if packetBytes < 1 || packetBytes > MAX_BYTES_PER_FRAME {

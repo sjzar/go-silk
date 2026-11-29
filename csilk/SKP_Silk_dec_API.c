@@ -138,6 +138,7 @@ SKP_int SKP_Silk_SDK_Decode(
 
     /* Resample if needed */
     if( psDec->fs_kHz * 1000 != decControl->API_sampleRate ) { 
+        SKP_int resampler_ret;
         SKP_int16 samplesOut_tmp[ MAX_API_FS_KHZ * FRAME_LENGTH_MS ];
         SKP_assert( psDec->fs_kHz <= MAX_API_FS_KHZ );
 
@@ -146,11 +147,17 @@ SKP_int SKP_Silk_SDK_Decode(
 
         /* (Re-)initialize resampler state when switching internal sampling frequency */
         if( prev_fs_kHz != psDec->fs_kHz || psDec->prev_API_sampleRate != decControl->API_sampleRate ) {
-            ret = SKP_Silk_resampler_init( &psDec->resampler_state, SKP_SMULBB( psDec->fs_kHz, 1000 ), decControl->API_sampleRate );
+            resampler_ret = SKP_Silk_resampler_init( &psDec->resampler_state, SKP_SMULBB( psDec->fs_kHz, 1000 ), decControl->API_sampleRate );
+            if( resampler_ret != 0 ) {
+                return ret != 0 ? ret : resampler_ret;
+            }
         }
 
         /* Resample the output to API_sampleRate */
-        ret += SKP_Silk_resampler( &psDec->resampler_state, samplesOut, samplesOut_tmp, *nSamplesOut );
+        resampler_ret = SKP_Silk_resampler( &psDec->resampler_state, samplesOut, samplesOut_tmp, *nSamplesOut );
+        if( ret == 0 ) {
+            ret = resampler_ret;
+        }
 
         /* Update the number of output samples */
         *nSamplesOut = SKP_DIV32( ( SKP_int32 )*nSamplesOut * decControl->API_sampleRate, psDec->fs_kHz * 1000 );
