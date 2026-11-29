@@ -16,8 +16,10 @@ func NewWriter(out io.Writer) *SilkWriter {
 }
 
 func (sw *SilkWriter) Write(p []byte) (int, error) {
-	// fmt.Println("silk Write len:", len(p))
-	out := sw.Decoder.Decode(p)
+	out, err := sw.Decoder.DecodeBytes(p)
+	if err != nil {
+		return 0, err
+	}
 	sw.DecodedChunkSize = len(out)
 
 	if sw.DecodedChunkSize > 0 {
@@ -32,10 +34,14 @@ func (sw *SilkWriter) Write(p []byte) (int, error) {
 
 func (sw *SilkWriter) Close() error {
 	out := sw.Decoder.Flush()
+	err := sw.Decoder.Err()
+	sw.Decoder.Close()
+	if err != nil {
+		return err
+	}
 	if len(out) == 0 {
 		return nil
 	}
-	sw.Decoder.Close()
-	_, err := sw.output.Write(out)
+	_, err = sw.output.Write(out)
 	return err
 }
